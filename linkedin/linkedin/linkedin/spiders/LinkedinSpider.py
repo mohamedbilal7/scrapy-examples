@@ -1,25 +1,30 @@
-from scrapy.selector import HtmlXPathSelector
-from scrapy.linkextractors.sgml import SgmlLinkExtractor
+from scrapy.selector import Selector
+from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import CrawlSpider, Rule
 from scrapy.http import Request
-from scrapy import log
 from linkedin.items import LinkedinItem, PersonProfileItem
 from os import path
 from linkedin.parser.HtmlParser import HtmlParser
 import os
 import urllib
 import string
+import logging
 from bs4 import UnicodeDammit
 from linkedin.db import MongoDBClient
 
+logger = logging.getLogger(__name__)
+
+
 class LinkedinspiderSpider(CrawlSpider):
-    name = 'LinkedinSpider'
-    allowed_domains = ['linkedin.com']
-    start_urls = [ "http://www.linkedin.com/directory/people-%s" % s
-                   for s in "abcdefghijklmnopqrstuvwxyz" ]
+    name = "LinkedinSpider"
+    allowed_domains = ["linkedin.com"]
+    start_urls = [
+        "http://www.linkedin.com/directory/people-%s" % s
+        for s in "abcdefghijklmnopqrstuvwxyz"
+    ]
 
     rules = (
-        #Rule(SgmlLinkExtractor(allow=r'Items/'), callback='parse_item', follow=True),
+        # Rule(SgmlLinkExtractor(allow=r'Items/'), callback='parse_item', follow=True),
     )
 
     def __init__(self):
@@ -31,23 +36,23 @@ class LinkedinspiderSpider(CrawlSpider):
         """
         # import pdb; pdb.set_trace()
         response = response.replace(url=HtmlParser.remove_url_parameter(response.url))
-        hxs = HtmlXPathSelector(response)
+        selector = Selector(response)
         index_level = self.determine_level(response)
-        log.msg("Parse: index level:" + str(index_level))
+        logger.info("Parse: index level:" + str(index_level))
         if index_level in [1, 2, 3, 4]:
             self.save_to_file_system(index_level, response)
-            relative_urls = self.get_follow_links(index_level, hxs)
+            relative_urls = self.get_follow_links(index_level, selector)
             if relative_urls is not None:
                 for url in relative_urls:
-                    log.msg('yield process, url:' + url)
+                    logger.info("yield process, url:" + url)
                     yield Request(url, callback=self.parse)
         elif index_level == 5:
-            personProfile = HtmlParser.extract_person_profile(hxs)
+            personProfile = HtmlParser.extract_person_profile(selector)
             linkedin_id = self.get_linkedin_id(response.url)
             linkedin_id = UnicodeDammit(urllib.unquote_plus(linkedin_id)).markup
             if linkedin_id:
-                personProfile['_id'] = linkedin_id
-                personProfile['url'] = UnicodeDammit(response.url).markup
+                personProfile["_id"] = linkedin_id
+                personProfile["url"] = UnicodeDammit(response.url).markup
                 yield personProfile
 
     def determine_level(self, response):
@@ -60,20 +65,21 @@ class LinkedinspiderSpider(CrawlSpider):
         level 5: profile page
         """
         import re
+
         url = response.url
-        if re.match(".+/[a-z]\.html", url):
+        if re.match(r".+/[a-z]\.html", url):
             return 1
-        elif re.match(".+/[A-Z]\d+.html", url):
+        elif re.match(r".+/[A-Z]\d+.html", url):
             return 2
-        elif re.match(".+/people-[a-zA-Z0-9-]+", url):
+        elif re.match(r".+/people-[a-zA-Z0-9-]+", url):
             return 3
-        elif re.match(".+/pub/dir/.+", url):
+        elif re.match(r".+/pub/dir/.+", url):
             return 4
-        elif re.match(".+/search/._", url):
+        elif re.match(r".+/search/._", url):
             return 4
-        elif re.match(".+/pub/.+", url):
+        elif re.match(r".+/pub/.+", url):
             return 5
-        log.msg("Crawl cannot determine the url's level: " + url)
+        logger.info("Crawl cannot determine the url's level: " + url)
         return None
 
     def save_to_file_system(self, level, response):
@@ -85,7 +91,9 @@ class LinkedinspiderSpider(CrawlSpider):
             if fileName is None:
                 return
 
-            fn = path.join(self.settings["DOWNLOAD_FILE_FOLDER"], str(level), fileName)
+            fn = path.join(
+                self.settings.get("DOWNLOAD_FILE_FOLDER"), str(level), fileName
+            )
             self.create_path_if_not_exist(fn)
             if not path.exists(fn):
                 with open(fn, "w") as f:
@@ -107,21 +115,30 @@ class LinkedinspiderSpider(CrawlSpider):
     def get_linkedin_id(self, url):
         find_index = url.find("www.linkedin.com/")
         if find_index >= 0:
-            log.msg(url, url[find_index + 13:].replace('/', '-'))
-            return url[find_index + 13:].replace('/', '-')
+            log.msg(url, url[find_index + 13 :].replace("/", "-"))
+            return url[find_index + 13 :].replace("/", "-")
         return None
 
-    def get_follow_links(self, level, hxs):
+    def get_follow_links(self, level, selector):
         if level in [1, 2, 3]:
-            relative_urls = hxs.select("//ul[@class='directory']/li/a/@href").extract()
+            relative_urls = selector.xpath(
+                "//ul[@class='directory']/li/a/@href"
+            ).extract()
             relative_urls = ["http://www.linkedin.com" + x for x in relative_urls]
             return relative_urls
         elif level == 4:
-            relative_urls = relative_urls = hxs.select("//ol[@id='result-set']/li/h2/strong/a/@href").extract()
+            relative_urls = selector.xpath(
+                "//ol[@id='result-set']/li/h2/strong/a/@href"
+            ).extract()
+            relative_urls = ["http://www.linkedin.com" + x for x in relative_urls]
+            return relative_urls
+        elif level == 4:
+            relative_urls = relative_urls = hxs.select(
+                "//ol[@id='result-set']/li/h2/strong/a/@href"
+            ).extract()
             relative_urls = ["http://www.linkedin.com" + x for x in relative_urls]
             return relative_urls
 
     def create_path_if_not_exist(self, filePath):
         if not path.exists(path.dirname(filePath)):
             os.makedirs(path.dirname(filePath))
-

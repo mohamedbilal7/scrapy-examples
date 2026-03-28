@@ -2,8 +2,12 @@
 #
 # Don't forget to add your pipeline to the ITEM_PIPELINES setting
 # See: http://doc.scrapy.org/topics/item-pipeline.html
-from scrapy.conf import settings
-from scrapy import log
+import logging
+from scrapy.utils.project import get_project_settings
+
+settings = get_project_settings()
+logger = logging.getLogger(__name__)
+
 
 class LinkedinPipeline(object):
     def process_item(self, item, spider):
@@ -26,26 +30,32 @@ class LinkedinPipeline(object):
 class MongoDBPipeline(object):
     def __init__(self):
         import pymongo
-        connection = pymongo.Connection(settings['MONGODB_SERVER'], settings['MONGODB_PORT'])
-        self.db = connection[settings['MONGODB_DB']]
-        self.collection = self.db[settings['MONGODB_COLLECTION']]
-        if self.__get_uniq_key() is not None:
+
+        connection = pymongo.MongoClient(
+            settings["MONGODB_SERVER"], settings["MONGODB_PORT"]
+        )
+        self.db = connection[settings["MONGODB_DB"]]
+        self.collection = self.db[settings["MONGODB_COLLECTION"]]
+        # _id is always unique in MongoDB, skip index creation for it
+        if self.__get_uniq_key() is not None and self.__get_uniq_key() != "_id":
             self.collection.create_index(self.__get_uniq_key(), unique=True)
 
     def process_item(self, item, spider):
         if self.__get_uniq_key() is None:
-            self.collection.insert(dict(item))
+            self.collection.insert_one(dict(item))
         else:
-            self.collection.update(
-                            {self.__get_uniq_key(): item[self.__get_uniq_key()]},
-                            dict(item),
-                            upsert=True)  
-        log.msg("Item wrote to MongoDB database %s/%s" %
-                    (settings['MONGODB_DB'], settings['MONGODB_COLLECTION']),
-                    level=log.DEBUG, spider=spider)  
+            self.collection.update_one(
+                {self.__get_uniq_key(): item[self.__get_uniq_key()]},
+                {"$set": dict(item)},
+                upsert=True,
+            )
+        logger.debug(
+            "Item wrote to MongoDB database %s/%s"
+            % (settings["MONGODB_DB"], settings["MONGODB_COLLECTION"]),
+        )
         return item
 
     def __get_uniq_key(self):
-        if not settings['MONGODB_UNIQ_KEY'] or settings['MONGODB_UNIQ_KEY'] == "":
+        if not settings["MONGODB_UNIQ_KEY"] or settings["MONGODB_UNIQ_KEY"] == "":
             return None
-        return settings['MONGODB_UNIQ_KEY']
+        return settings["MONGODB_UNIQ_KEY"]
