@@ -5,5 +5,10 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "beautifulsoup4>=4.14.3",
+    "mysqlclient>=2.2.8",
+    "pymongo>=4.16.0",
+    "redis>=7.4.0",
+    "requests>=2.33.0",
     "scrapy>=2.14.2",
 ]
